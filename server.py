@@ -34,7 +34,7 @@ import news_source as ns  # noqa: E402
 import retrieval  # noqa: E402
 import llm_client  # noqa: E402
 
-VERSION = "v0.5.0"
+VERSION = "v0.5.1"
 DEFAULT_TTL = 60          # 秒：缓存多久后触发后台刷新
 MAX_ITEMS_LIMIT = 50      # 接口单次最多返回多少条
 
