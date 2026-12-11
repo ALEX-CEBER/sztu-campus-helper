@@ -8,6 +8,37 @@
 
 ---
 
+## v0.5.0 · 2026-12-11 · 对应报告 R6（约束与门禁）
+**AI 智能体：搜索栏开关 + 看板娘悬停配置入口 + 服务端转发**
+
+- 🤖 **前端开关**：问答搜索栏新增「AI 智能体」开关，状态存 localStorage；
+  未配置 Key 时点击会被拦下并直接打开配置弹窗（不静默失败）。
+- ⚙ **隐形入口**：配置入口挂在看板娘悬停快捷栏（学校官网 / 图书馆 / 智能体），
+  弹窗内选服务商（DeepSeek / Kimi）与模型、只填 API Key 即可，含"测试连接"。
+- 🔌 **服务端转发 `POST /api/chat`**：浏览器直连两家 API 会被 CORS 拦，
+  改为本地服务转发；Key 只在请求体里过一遍，不写日志、不落盘，错误信息脱敏。
+- 🛡 **四道门禁**：模型白名单（服务端校验，前端改不了）、请求体 64 KB、
+  消息 ≤12 条且单条 ≤2000 字、同 IP 每分钟 ≤20 次；上游超时 45 秒。
+- 📚 **校园检索注入**：`scripts/retrieval.py` 用与服务端一致的 2/3-gram 打分，
+  取前 3 条知识库 + 2 条资讯塞进 system prompt，模型只能依据片段作答并回标来源。
+
+验收方式：
+
+```
+python server.py --port 8060
+curl -s localhost:8060/api/chat/models                        # 返回两家 6 个模型
+curl -s -X POST localhost:8060/api/chat -d '{"provider":"openai",...}'   # 400 PROVIDER_NOT_ALLOWED
+curl -s -X POST localhost:8060/api/chat -d '{"provider":"deepseek","model":"gpt-4o",...}'  # 400 MODEL_NOT_ALLOWED
+curl -s -X POST localhost:8060/api/chat -d '{"api_key":"",...}'           # 400 MISSING_KEY
+curl -s -X POST localhost:8060/api/chat -d '{"api_key":"sk-000...","..."}' # 401 INVALID_KEY（真上游返回）
+连续 22 次 → 第 21 次起 429 RATE_LIMITED
+单条 2500 字 → 400 TEXT_TOO_LONG
+```
+
+commit: （见本次提交）
+
+---
+
 ## v0.4.0 · 2026-11-09 · 对应报告 R3（接口与数据）
 **校园资讯改为实时接口 + 界面视觉升级**
 
