@@ -70,6 +70,16 @@ def all_files() -> list[str]:
     ]
 
 
+def _first_error(stderr: str) -> str:
+    """从编译器输出里挑一行最像原因的行，别把整段栈糊到报告里。"""
+    lines = [l.strip() for l in (stderr or "").splitlines() if l.strip()]
+    for kw in ("SyntaxError", "Error:", "error", "line"):
+        for l in lines:
+            if kw in l:
+                return l[:160]
+    return (lines[-1][:160] if lines else "无输出")
+
+
 # ---------- C1 语法 ----------
 def check_syntax() -> None:
     pys = [p for p in ROOT.rglob("*.py")
@@ -80,7 +90,7 @@ def check_syntax() -> None:
                            capture_output=True, text=True)
         if r.returncode != 0:
             bad += 1
-            fail("C1", f"Python 语法错误：{p.relative_to(ROOT)} → {r.stderr.strip().splitlines()[-1:]}")
+            fail("C1", f"Python 语法错误：{p.relative_to(ROOT)} → {_first_error(r.stderr)}")
     if not bad:
         notes.append(f"C1 Python 语法：{len(pys)} 个文件通过")
 
@@ -89,7 +99,7 @@ def check_syntax() -> None:
         for p in js:
             r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True)
             if r.returncode != 0:
-                fail("C1", f"JS 语法错误：web/{p.name} → {r.stderr.strip().splitlines()[-1:]}")
+                fail("C1", f"JS 语法错误：web/{p.name} → {_first_error(r.stderr)}")
         notes.append(f"C1 JS 语法：{len(js)} 个文件检查完成")
     elif js:
         notes.append("C1 JS 语法：本机没有 node，跳过（靠自觉）")
