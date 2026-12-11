@@ -38,6 +38,27 @@ AI 氛围编程（Vibe Coding）公选课学期课题 · **校园办事问答（
 
 > 改了知识库或前端后：`python scripts/build_index.py`（改了知识库才需要）+ `python scripts/build_standalone.py`
 
+## 🛡 质量门禁与提交钩子
+
+项目把「哪些能改、怎么算改完」写成了可执行的检查，规则在 `AGENTS.md`，检查在 `scripts/`。
+所有检查都由一条命令串起来跑：
+
+```bash
+python scripts/gate.py          # 规则检查 + 检索自测 + 接口契约自测，任一项失败即非 0 退出
+```
+
+提交前钩子（一次装好，之后每次 commit 自动跑）：
+
+```bash
+git config core.hooksPath .githooks
+```
+
+钩子执行 `scripts/check_gate.py`（只看暂存区），发现违规会非 0 退出并打印具体文件与行号，
+提交直接失败。单独查整仓：`python scripts/check_gate.py --all`。
+
+检查项：C1 语法（py_compile / node --check）、C2 密钥扫描、C3 禁止路径（qa.json/dist 等产物）、
+C4 前端不得直连模型厂商、C5 数据契约（知识库条数与必填字段）、C6 零第三方依赖、C7 单文件体积与 CHANGELOG。
+
 ## 🛠 常用命令
 ```bash
 python server.py                      # 起本地服务（页面 + /api/news）

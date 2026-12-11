@@ -8,6 +8,29 @@
 
 ---
 
+## v0.5.1 · 2026-12-11 · 对应报告 R6（约束与门禁）
+**把规则变成可执行的检查：AGENTS.md + check_gate.py + pre-commit 钩子 + gate.py**
+
+- 📜 **规则**：AGENTS.md 重写为五类可执行条款（允许改动范围 / 禁止改动 / 密钥与依赖禁令 / 完成标准 / 钩子安装），
+  每条标注由哪项检查把关，没有检查的写明"靠自觉"。
+- 🔍 **检查**：`scripts/check_gate.py` 实现 C1~C7 七项检查，支持 `--all`（全仓库）与默认（暂存区）。
+- 🪝 **钩子**：`.githooks/pre-commit` 调用检查脚本，`git config core.hooksPath .githooks` 一次安装；
+  违规时非 0 退出并打印文件与行号。
+- 🚦 **门禁**：`scripts/gate.py` 一条命令串联「规则检查 + 检索自测 10 题 + 接口契约自测」。
+
+验收方式：
+
+```
+python scripts/gate.py                                  # 3 项全绿
+echo 'api_key = "sk-<20位>"' > tests/fixtures/leak_demo.txt
+git add tests/fixtures/leak_demo.txt && git commit -m "测试"
+# → 钩子拦下：[C2] 疑似真实 API Key；[C2] 把 API Key 硬编码进赋值
+```
+
+commit: （见本次提交）
+
+---
+
 ## v0.5.0 · 2026-12-11 · 对应报告 R6（约束与门禁）
 **AI 智能体：搜索栏开关 + 看板娘悬停配置入口 + 服务端转发**
 
