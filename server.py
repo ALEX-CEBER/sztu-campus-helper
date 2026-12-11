@@ -31,10 +31,49 @@ from urllib.parse import parse_qs, unquote, urlparse
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import news_source as ns  # noqa: E402
+import retrieval  # noqa: E402
+import llm_client  # noqa: E402
 
-VERSION = "v0.4.0"
+VERSION = "v0.5.0"
 DEFAULT_TTL = 60          # 秒：缓存多久后触发后台刷新
 MAX_ITEMS_LIMIT = 50      # 接口单次最多返回多少条
+
+# ---------- /api/chat 的门禁参数 ----------
+CHAT_BODY_LIMIT = 64 * 1024     # 请求体最多 64KB，挡住大 payload
+CHAT_MSG_LIMIT = 12             # 一次最多带 12 条历史
+CHAT_TEXT_LIMIT = 2000          # 单条消息最多 2000 字
+CHAT_RATE_LIMIT = 20            # 每个 IP 每分钟最多 20 次
+SYS_PROMPT = """你是深圳技术大学的校园办事助手「深小技」。说话短，先给结论，再给步骤。
+
+规则：
+1. 只能使用【检索片段】里的内容回答；片段里没有的地点、时间、材料一律不说。
+2. 回答末尾必须标出来源条目的编号（如 ID:04-校园卡与网络-01）；没有编号就回答"未收录"。
+3. 不确定时回答"未收录，建议咨询相关部门"，不要猜测，道歉不超过一句。
+4. 一次回答不超过 150 字，步骤用 1. 2. 3. 编号。"""
+
+
+class RateLimiter:
+    """每 IP 每分钟的次数限制，够挡住误触与刷接口，不追求精确。"""
+
+    def __init__(self, limit: int, window: int = 60):
+        self.limit = limit
+        self.window = window
+        self._lock = threading.Lock()
+        self._hits: dict[str, list[float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.time()
+        with self._lock:
+            stamps = [t for t in self._hits.get(key, []) if now - t < self.window]
+            if len(stamps) >= self.limit:
+                self._hits[key] = stamps
+                return False
+            stamps.append(now)
+            self._hits[key] = stamps
+            return True
+
+
+CHAT_LIMITER = RateLimiter(CHAT_RATE_LIMIT)
 
 
 class NewsService:
@@ -170,13 +209,30 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:  # 精简访问日志
         print(f"[{time.strftime('%H:%M:%S')}] {fmt % args}", flush=True)
 
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.end_headers()
+
     # ---------- 路由 ----------
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = unquote(parsed.path)
+        if path == "/api/chat":
+            return self.handle_chat()
+        return self.error_json(404, "NOT_FOUND", "这个接口不存在", path)
+
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
 
         if path == "/api/news":
             return self.handle_news(parse_qs(parsed.query))
+        if path == "/api/chat/models":
+            return self.send_json(200, {"ok": True, **llm_client.catalog()})
         if path == "/api/health":
             assert SERVICE is not None
             return self.send_json(200, {
@@ -232,6 +288,99 @@ class Handler(BaseHTTPRequestHandler):
         data["items"] = data.get("items", [])[:limit]
         data["count"] = len(data["items"])
         return data
+
+    # ---------- /api/chat ----------
+    def _read_body(self) -> bytes:
+        """按 Content-Length 读，超限直接拒，避免被大请求拖死。"""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            raise ValueError("EMPTY_BODY")
+        if length > CHAT_BODY_LIMIT:
+            raise ValueError("BODY_TOO_LARGE")
+        return self.rfile.read(length)
+
+    def handle_chat(self) -> None:
+        ip = self.client_address[0] if self.client_address else "unknown"
+        if not CHAT_LIMITER.allow(ip):
+            return self.error_json(429, "RATE_LIMITED",
+                                   f"一分钟最多 {CHAT_RATE_LIMIT} 次，先歇一下", "")
+
+        try:
+            raw = self._read_body()
+        except ValueError as e:
+            code = str(e)
+            if code == "BODY_TOO_LARGE":
+                return self.error_json(413, "BODY_TOO_LARGE",
+                                       f"请求体超过 {CHAT_BODY_LIMIT // 1024} KB", "")
+            return self.error_json(400, "EMPTY_BODY", "请求体是空的", "")
+
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return self.error_json(400, "BAD_JSON", "请求体不是合法的 JSON", "")
+
+        provider = str(body.get("provider") or "").strip().lower()
+        model = str(body.get("model") or "").strip()
+        api_key = str(body.get("api_key") or "").strip()
+        messages = body.get("messages")
+
+        if not isinstance(messages, list) or not messages:
+            return self.error_json(400, "BAD_MESSAGES", "messages 需要是非空数组", "")
+        if len(messages) > CHAT_MSG_LIMIT:
+            return self.error_json(400, "TOO_MANY_MESSAGES",
+                                   f"一次最多带 {CHAT_MSG_LIMIT} 条消息", f"收到 {len(messages)} 条")
+
+        clean: list[dict] = []
+        for m in messages:
+            if not isinstance(m, dict):
+                return self.error_json(400, "BAD_MESSAGES", "messages 的元素需要是对象", "")
+            role = m.get("role")
+            content = m.get("content")
+            if role not in ("user", "assistant"):
+                return self.error_json(400, "BAD_MESSAGES", "role 只能是 user 或 assistant", str(role))
+            if not isinstance(content, str) or not content.strip():
+                return self.error_json(400, "BAD_MESSAGES", "content 不能为空", "")
+            if len(content) > CHAT_TEXT_LIMIT:
+                return self.error_json(400, "TEXT_TOO_LONG",
+                                       f"单条消息最多 {CHAT_TEXT_LIMIT} 字", f"收到 {len(content)} 字")
+            clean.append({"role": role, "content": content.strip()})
+
+        try:
+            llm_client.check_key(provider, api_key)
+        except llm_client.LLMError as e:
+            return self.error_json(e.status, e.code, e.message, e.detail)
+
+        # 用最后一条用户消息去检索，拼成片段塞进 system，模型只负责组织语言
+        last_user = next((m["content"] for m in reversed(clean) if m["role"] == "user"), "")
+        context, sources = retrieval.build_context(last_user)
+        system = SYS_PROMPT
+        if context:
+            system += "\n\n【检索片段】\n" + context
+        else:
+            system += "\n\n【检索片段】（空：本地知识库没有相关条目，应回答未收录）"
+
+        started = time.time()
+        try:
+            result = llm_client.chat(provider, model, api_key, [{"role": "system", "content": system}] + clean)
+        except llm_client.LLMError as e:
+            print(f"[chat] {e.code} provider={provider} model={model}", flush=True)
+            return self.error_json(e.status, e.code, e.message, e.detail)
+        except Exception as e:  # noqa: BLE001 —— 兜底，绝不把 Key 或原始栈回给前端
+            traceback.print_exc()
+            return self.error_json(500, "INTERNAL", "服务内部错误", type(e).__name__)
+
+        self.send_json(200, {
+            "ok": True,
+            "answer": result["answer"],
+            "provider": provider,
+            "model": model,
+            "sources": sources,
+            "usage": result["usage"],
+            "elapsed_ms": int((time.time() - started) * 1000),
+        })
 
     def serve_static(self, path: str) -> None:
         rel = "web/index.html" if path in ("/", "") else path.lstrip("/")

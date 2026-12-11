@@ -163,3 +163,66 @@ python scripts/validate_news.py tests/fixtures/bad_items.json
 | 版本 | 变更 |
 |---|---|
 | v0.4.0（2026-11-09） | 新增本接口：把「构建时抓一次」改为「页面每次打开/刷新都取一次，服务端缓存 60 秒」 |
+
+## 7. `POST /api/chat`（v0.5.0 新增）
+
+AI 智能体的唯一入口。前端只负责收集 provider / model / API Key，**真正的转发在服务端做**：
+浏览器直连 DeepSeek、Kimi 会被 CORS 拦住，也容易把 Key 暴露在页面里。
+
+请求体（`Content-Type: application/json`，上限 64 KB）：
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| `provider` | string | 只能是 `deepseek` / `kimi` |
+| `model` | string | 必须在服务端白名单内（见 `GET /api/chat/models`） |
+| `api_key` | string | `sk-` 开头，20–200 字符，不含空白；不落盘、不进日志 |
+| `messages` | array | 1–12 条，角色仅 `user` / `assistant`，单条 ≤ 2000 字 |
+
+服务端行为：
+1. 用最后一条 user 消息跑本地检索（`scripts/retrieval.py`），取前 3 条知识库 + 2 条资讯；
+2. 把片段塞进 system prompt，模型只负责组织语言，不允许编造片段外的地点与时间；
+3. 调用上游 OpenAI 兼容接口（`api.deepseek.com` / `api.moonshot.cn`），超时 45 秒；
+4. 返回答案与来源清单，前端据此渲染「参考片段」。
+
+成功响应：
+
+```json
+{
+  "ok": true,
+  "answer": "…",
+  "provider": "deepseek",
+  "model": "deepseek-chat",
+  "sources": [{"type": "qa", "id": "04-校园卡与网络-01", "title": "校园卡丢了怎么补办？", "source": "一卡通中心（需核实）", "score": 9.9}],
+  "usage": {"prompt_tokens": 512, "completion_tokens": 96},
+  "elapsed_ms": 1240
+}
+```
+
+错误码（与 `/api/news` 同一套 `ok:false + error{code,message,detail}`）：
+
+| HTTP | code | 触发条件 |
+|---|---|---|
+| 400 | `EMPTY_BODY` / `BAD_JSON` / `BAD_MESSAGES` | 请求体缺失或格式不对 |
+| 400 | `TEXT_TOO_LONG` / `TOO_MANY_MESSAGES` | 超长文本 / 历史超 12 条 |
+| 400 | `PROVIDER_NOT_ALLOWED` / `MODEL_NOT_ALLOWED` | 不在白名单 |
+| 400 | `MISSING_KEY` / `INVALID_KEY_FORMAT` | 没填或形状不对 |
+| 401 | `INVALID_KEY` | 上游判定 Key 无效 |
+| 402 | `NO_BALANCE` | 上游余额不足 |
+| 413 | `BODY_TOO_LARGE` | 请求体超 64 KB |
+| 429 | `RATE_LIMITED` | 同 IP 一分钟超 20 次 |
+| 504 | `UPSTREAM_TIMEOUT` | 上游 45 秒未响应 |
+| 502 | `UPSTREAM_ERROR` / `UPSTREAM_UNREACHABLE` | 上游报错或连不上 |
+
+## 8. `GET /api/chat/models`
+
+返回服务商与模型白名单，供配置弹窗渲染下拉框：
+
+```json
+{"ok": true, "providers": [{"id": "deepseek", "label": "DeepSeek", "models": [{"id": "deepseek-chat", "label": "DeepSeek Chat（通用对话）"}]}]}
+```
+
+## 9. 变更记录（续）
+
+| 版本 | 变更 |
+|---|---|
+| v0.5.0（2026-12-11） | 新增 `POST /api/chat` 与 `GET /api/chat/models`；Key 只在请求体里过一遍，不落盘；模型白名单、请求体与消息长度上限、每分钟限流四道门禁 |
