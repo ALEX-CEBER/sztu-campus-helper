@@ -1,0 +1,9 @@
+#!/bin/sh
+# 提交前钩子：跑规则检查，不合规直接拦下。
+# 安装：git config core.hooksPath .githooks
+python "$(git rev-parse --show-toplevel)/scripts/check_gate.py" || {
+  echo ""
+  echo "❌ 提交被 pre-commit 拦下：先按上面的提示修，再重新 git add / commit。"
+  echo "   规则说明见 AGENTS.md；完整门禁：python scripts/gate.py"
+  exit 1
+}
