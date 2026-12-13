@@ -22,12 +22,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import news_source as ns  # noqa: E402
 
 
+def _safe_console() -> None:
+    """计划任务里 stdout 走 GBK 代码页，遇到 ✔ / · 会抛 UnicodeEncodeError。
+
+    保留编码（中文在 GBK 控制台仍能看清），只把无法编码的字符降级成 ?。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+_safe_console()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--offline", action="store_true", help="只用缓存，不发起网络请求")
     ap.add_argument("--max", type=int, default=0, help="临时限制条数")
     ap.add_argument("--no-detail", action="store_true", help="不抓详情摘要（只要列表）")
     ap.add_argument("--config", default="", help="指定配置文件（默认 config/news.json）")
+    ap.add_argument("--strict", action="store_true",
+                    help="一条没抓到就返回非 0（默认：有旧缓存时沿用旧数据并返回 0）")
     args = ap.parse_args()
 
     cfg = ns.load_config(args.config or None)
@@ -47,9 +64,22 @@ def main() -> int:
 
     result = ns.fetch_all(cfg, max_items=max_items, with_details=not args.no_detail)
     if not result["items"]:
+        blocked = result.get("blocked")
         print("! 本次没有抓到任何合规条目")
         for err in result["errors"]:
             print("  -", err)
+
+        # 被拦截 / 网络不通时，重试与改选择器都救不了；有旧数据就继续用，
+        # 让站点保持可用，而不是把一次抓取失败变成一次发布失败。
+        cache = ns.OUT_PATH if ns.OUT_PATH.exists() else ns.CACHE_PATH
+        if cache.exists() and not args.strict:
+            old = json.loads(cache.read_text(encoding="utf-8"))
+            age = old.get("updated_at", "?")
+            cause = "源站挑战页（WAF/地域拦截）" if blocked else "网络或解析问题"
+            print(f"::warning::抓取失败（{cause}），沿用 {age} 的 {len(old.get('items', []))} 条缓存")
+            print(f"  缓存仍在 {cache}，页面会把它标成「缓存兜底」，不会假装是实时数据。")
+            return 0
+        print("! 没有可用缓存，也没有开关可退：保持失败状态，让上层看见。")
         return 1
 
     payload = ns.build_payload(result, cfg, max_items)

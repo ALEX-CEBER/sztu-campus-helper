@@ -1,6 +1,17 @@
 name: sync-news
 
-# 校园资讯定时同步：抓取校园通 → 生成 data/news.json → 重建 Pages 版 → 自动提交
+# 校园资讯定时同步（兜底通道）
+#
+# 背景：2026-11-17 之后，源站 nbw.sztu.edu.cn 对境外出口返回 JS 挑战页
+#       （响应只有几百字节的 "Loading..."），GitHub 托管 runner 在境外，
+#       抓不到内容 → 本 workflow 连续失败，仓库数据停更。
+#
+# 因此分工改成：
+#   · 主力：本机 scripts/sync_local.py + Windows 计划任务（国内出口能抓）
+#   · 兜底：这个 workflow，境外能抓就更新，抓不到只打 warning，不刷红叉
+#
+# fetch_news.py 在"没抓到但有旧缓存"时返回 0 并打 ::warning::，
+# 所以正常失败不会让流水线变红；continue-on-error 只防脚本自身异常。
 on:
   schedule:
     - cron: "0 */6 * * *"   # 每 6 小时（UTC）
@@ -20,7 +31,29 @@ jobs:
           python-version: "3.12"
 
       - name: 抓取校园资讯
+        continue-on-error: true
         run: python scripts/fetch_news.py
+
+      - name: 检查数据新鲜度
+        run: |
+          python - <<'PY'
+          import json, pathlib, datetime as dt
+          p = pathlib.Path("data/news.json")
+          if not p.exists():
+              print("::warning::没有 data/news.json，本次不提交")
+              raise SystemExit(0)
+          d = json.loads(p.read_text(encoding="utf-8"))
+          ts = d.get("updated_at", "")
+          try:
+              t = dt.datetime.fromisoformat(ts)
+          except ValueError:
+              print(f"::warning::updated_at 不可解析：{ts}")
+              raise SystemExit(0)
+          age = (dt.datetime.now(t.tzinfo) - t).total_seconds() / 3600
+          print(f"缓存时间 {ts}，距今 {age:.1f} 小时，{d.get('count')} 条")
+          if age > 12:
+              print(f"::warning::资讯已 {age:.0f} 小时未更新：境外 runner 抓不到校园通知网时属预期，请确认本机 sync_local 计划任务在跑")
+          PY
 
       - name: 重建 Pages 单文件版
         run: python scripts/build_standalone.py --pages

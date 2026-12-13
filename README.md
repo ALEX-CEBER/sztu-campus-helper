@@ -22,9 +22,23 @@ AI 氛围编程（Vibe Coding）公选课学期课题 · **校园办事问答（
 | 接口 | `GET /api/news?max=30&force=0`，约定见 [docs/api.md](docs/api.md) |
 | 抓取脚本 | `python scripts/fetch_news.py`（重试/限频/字段校验/缓存兜底） |
 | 配置 | `config/news.json`（源地址、条数、超时、重试、间隔、摘要长度） |
-| 定时同步 | GitHub Actions 每 6 小时（`.github/workflows/sync-news.yml`）+ `同步校园资讯.bat` 本地一键 |
-| 失败兜底 | 重试 3 次 → 换源 → 读 `data/news-cache.json`（标 stale）→ 页面退到内嵌快照并给出提示 |
+| 定时同步 | **主力：本机计划任务 `SZTU-News-Sync` 每 3 小时**（`scripts/sync_local.py`）；兜底：GitHub Actions 每 6 小时（见下方说明） |
+| 失败兜底 | 识别挑战页 → 沿用 `data/news-cache.json`（标 stale）→ 页面显示「缓存兜底」，不假装实时 |
 | 详见 | [docs/校园资讯模块说明.md](docs/校园资讯模块说明.md) |
+
+> **为什么定时同步搬到本机**：校园通知网自 2026-11 起对境外出口返回 JS 挑战页
+> （只有几百字节的 `Loading...`），GitHub 托管 runner 在境外，抓不到列表页，
+> 每 6 小时红一次、数据停更。本机走国内出口能正常抓，所以主力改成 Windows 计划任务
+> （`scripts/sync_local.py`，每 3 小时，日志在 `logs/sync.log`），Actions 只做兜底：
+> 抓不到时打 warning，不再刷红叉。手动补一次：双击 `同步校园资讯.bat`。
+> 注册/重装计划任务：
+>
+> ```powershell
+> $a = New-ScheduledTaskAction -Execute "C:\Users\you\AppData\Local\Python\pythoncore-3.14-64\python.exe" `
+>       -Argument "scripts\sync_local.py" -WorkingDirectory "<项目绝对路径>"
+> $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 3)
+> Register-ScheduledTask -TaskName "SZTU-News-Sync" -Action $a -Trigger $t -Force
+> ```
 
 ## 🚀 怎么打开（任选）
 

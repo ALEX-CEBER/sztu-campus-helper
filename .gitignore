@@ -13,3 +13,6 @@ Thumbs.db
 *.mp4
 *.zip
 dist/
+
+# 定时同步日志（本机运行记录，不进仓库）
+logs/
