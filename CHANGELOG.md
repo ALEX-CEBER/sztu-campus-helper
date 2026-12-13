@@ -8,6 +8,41 @@
 
 ---
 
+## v0.5.2 · 2026-12-13 · 修复：校园资讯抓取失效
+**源站对境外出口返回挑战页 → GitHub Actions 停摆 → 改本机定时同步 + 失败降级**
+
+排查结论：`nbw.sztu.edu.cn` 自 11-17 起对境外 IP 返回 JS 挑战页（约 100 字节的
+"Loading..."），GitHub 托管 runner 在境外，抓到的不是列表页 → 解析 0 条 → 脚本 exit 1
+→ workflow 每 6 小时红一次，`data/news.json` 停在 11-17。Actions 记录：run 125~129 连续 failure，
+失败步骤都是「抓取校园资讯」。本机（国内出口）同时间抓取正常，20945 字节正常 HTML。
+
+- 🧭 **识别拦截**：`news_source.py` 新增 `looks_blocked()` 与 `BlockedError`
+  （体量 <4KB 且带反爬特征才算，避免误杀正常页）；命中就立即抛出，不再浪费重试。
+- 🛟 **失败不炸**：`fetch_news.py` 无数据但有缓存时沿用旧数据、返回 0 并打 `::warning::`；
+  新增 `--strict` 保留原来的非 0 行为。页面照旧标「缓存兜底」，不假装实时。
+- ⏱ **本机定时**：`scripts/sync_local.py` 抓取→重建（单机版 + Pages）→有变化才 commit/push；
+  Windows 计划任务 `SZTU-News-Sync` 每 3 小时跑一次，`--min-age 1` 避免重复抓。
+- 🪵 **日志**：`logs/sync.log`（已 gitignore），最多留 400 行；子进程强制 UTF-8，异常写进日志。
+- 🐞 **修掉两个只在计划任务里出现的问题**：
+  1. 控制台 GBK → `print("✔ …")` 抛 `UnicodeEncodeError`，整个抓取崩在最后一步；
+  2. 任务 PATH 里没有 git（本机是 WorkBuddy 便携版）→ `git status` 直接 `FileNotFoundError`，
+     同步静默失败、退出码 1，日志里一个字都看不到。
+- 🔁 **CI 降级为兜底**：workflow 抓取步骤 `continue-on-error`，新增「检查数据新鲜度」步骤，
+  超过 12 小时未更新打 warning 说明"境外抓不到属预期，去看本机计划任务"，不再刷红叉。
+
+验收：
+
+```
+python scripts/fetch_news.py                       # 23 条，0 失败
+python scripts/fetch_news.py --config tests/fixtures/news.blocked.json  # 挑战页 → warning + 0，数据 md5 不变
+python scripts/fetch_news.py --config tests/fixtures/news.blocked.json --strict  # 1
+Start-ScheduledTask -TaskName "SZTU-News-Sync"     # LastTaskResult=0，日志到 "已提交并推送到 origin/main"
+```
+
+commit: 6ac4e0a（首次本机同步）与本次修复提交
+
+---
+
 ## v0.5.1 · 2026-12-11 · 对应报告 R6（约束与门禁）
 **把规则变成可执行的检查：AGENTS.md + check_gate.py + pre-commit 钩子 + gate.py**
 

@@ -64,8 +64,38 @@ def load_config(path: Path | str | None = None) -> dict:
         return json.load(f)
 
 
+class BlockedError(RuntimeError):
+    """源站没有返回真内容，而是给了一个 JS 挑战页（WAF / 地域拦截）。
+
+    这种情况重试没有意义：同一出口 IP 每次都会拿到同一张挑战页。
+    单独分类的原因是它和"网络不通""解析规则变了"是完全不同的故障，
+    修的方向也不一样（换出口 vs 改选择器）。
+    """
+
+
+CHALLENGE_HINTS = (
+    "document.cookie",
+    "location.reload",
+    "acw_sc__v2",
+    "cf-browser-verification",
+    "cf_chl_opt",
+    "jsl_clearance",
+    "_0x",
+)
+
+
+def looks_blocked(html: str) -> bool:
+    """判断响应是不是挑战页：体量小 + 带反爬特征（不靠单一关键字，避免误杀）。"""
+    if not html or len(html) > 4000:
+        return False
+    low = html.lower()
+    if "<title>loading" in low:
+        return True
+    return any(h in low for h in CHALLENGE_HINTS)
+
+
 def http_get(url: str, cfg: dict, referer: str = "") -> str:
-    """带重试与退避的 GET；失败抛最后一次异常。"""
+    """带重试与退避的 GET；失败抛最后一次异常。识别到挑战页则立即抛 BlockedError。"""
     headers = {
         "User-Agent": cfg.get("user_agent", "Mozilla/5.0"),
         "Accept": "text/html,application/xhtml+xml",
@@ -79,12 +109,23 @@ def http_get(url: str, cfg: dict, referer: str = "") -> str:
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=cfg.get("timeout_seconds", 15)) as resp:
                 raw = resp.read()
+            text = ""
             for enc in ("utf-8", "gb18030"):
                 try:
-                    return raw.decode(enc)
+                    text = raw.decode(enc)
+                    break
                 except UnicodeDecodeError:
                     continue
-            return raw.decode("utf-8", errors="ignore")
+            if not text:
+                text = raw.decode("utf-8", errors="ignore")
+            if looks_blocked(text):
+                raise BlockedError(
+                    f"源站返回挑战页（疑似 WAF 或地域拦截，{len(text)} 字节）。"
+                    f"换国内出口重试，别在这里加重试次数。"
+                )
+            return text
+        except BlockedError:
+            raise
         except Exception as e:  # noqa: BLE001
             last_err = e
             wait = float(cfg.get("retry_backoff_seconds", 2)) * attempt
@@ -296,6 +337,7 @@ def fetch_all(cfg: dict, max_items: int = 30, with_details: bool = True,
         "items": accepted,
         "errors": errors,
         "rejected": rejected,
+        "blocked": any("挑战页" in e for e in errors),
         "fetched_at": now_iso(),
     }
 
