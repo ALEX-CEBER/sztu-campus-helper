@@ -23,6 +23,7 @@
 
 ## 已知未完成 / 风险（不要当成已经做完）
 
+- **交付硬指标未过**：源码包（`git archive HEAD`）约 18 MB，超过课程 10 MB 上限，其中 `assets/mascot_3d.glb` 占 16 MB；压缩前不能算"只剩验证与收尾"。
 - **未收录边界仍偏松**：`web/search-core.js` 的 `MIN_SCORE=1.5` 会放行弱相关；`node scripts/probe_unknown.js` 14 题只有 10 题符合（游泳馆、快递驿站、考研自习室误答）。`agent_tools.py` 里的 `search_kb` 用独立阈值 2.5 判定未收录，**不代表整站检索已修好**。
 - **AI 成功对话路径没验过**：手头没有真实 API Key，只验证了模型列表与拦截/错误码；上游成功返回的 `answer/sources/usage` 是照 `docs/api.md` 契约写的，未实测。
 - **3D 模型 16 MB**：`assets/mascot_3d.glb` 超过源码包 10 MB 上限，尚未减面或压缩；单机版不内嵌它（失败回退立绘）。
