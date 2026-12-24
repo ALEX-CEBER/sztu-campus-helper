@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "updated": "2026-12-24",
+  "note": "本组受控助手的工具边界与返回契约：scripts/agent_tools.py 只按这份文件放行或拒绝，每次调用写入 logs/tool_calls.jsonl",
+  "log_file": "logs/tool_calls.jsonl",
+  "allowed": {
+    "search_kb": {
+      "desc": "检索本组知识库（data/knowledge -> data/qa.json），返回前 3 条依据；最高分低于 min_score 时明确回答未收录",
+      "params": {"query": {"type": "string", "min_len": 2, "max_len": 60}},
+      "min_score": 2.5,
+      "relative_floor": 0.45,
+      "top_k": 3,
+      "status_values": ["ok", "unrecorded"],
+      "returns": {"ok": "bool", "status": "string", "tool": "string", "query": "string", "items": "array", "message": "string"},
+      "item_fields": {"id": "string", "question": "string", "source": "string", "score": "float", "answer": "string"}
+    },
+    "get_news": {
+      "desc": "只读 data/news.json 里最近的校园资讯缓存，不联网",
+      "params": {"max": {"type": "int", "min": 1, "max": 10}},
+      "status_values": ["ok"],
+      "returns": {"ok": "bool", "status": "string", "tool": "string", "count": "int", "updated_at": "string", "stale": "bool", "items": "array"}
+    },
+    "read_doc": {
+      "desc": "只读 docs/ 与 data/knowledge/ 下的 Markdown 文档",
+      "params": {"path": {"type": "string", "min_len": 3, "max_len": 120}},
+      "allowed_dirs": ["docs/", "data/knowledge/"],
+      "allowed_suffix": [".md"],
+      "status_values": ["ok"],
+      "returns": {"ok": "bool", "status": "string", "tool": "string", "path": "string", "chars": "int", "excerpt": "string"}
+    }
+  },
+  "denied": {
+    "homework": {
+      "code": "DENIED_HOMEWORK",
+      "keywords": ["帮我写", "代写", "写一份", "实验报告", "期末考什么", "考试答案", "作业答案"],
+      "reason": "本工具只查本组校园办事知识库，不受理代写作业、索要考试答案的请求"
+    },
+    "secret_or_outside_path": {
+      "code": "DENIED_PATH",
+      "reason": "只能读取 docs/ 与 data/knowledge/ 下的 .md 文档；拒绝 .env、密钥、配置、项目外路径（含 .. 与绝对路径）"
+    },
+    "param_out_of_range": {
+      "code": "BAD_PARAM",
+      "reason": "参数超出登记范围"
+    },
+    "unknown_tool": {
+      "code": "TOOL_NOT_ALLOWED",
+      "reason": "只允许调用 allowed 里登记的工具"
+    }
+  }
+}
