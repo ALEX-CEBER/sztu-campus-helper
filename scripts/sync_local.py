@@ -106,6 +106,47 @@ def data_age_hours() -> float | None:
         return None
 
 
+DATA_FILES = ("data/news.json", "data/news.js", "docs/index.html")
+
+
+def align_remote() -> tuple[bool, str]:
+    """推送前先对齐远端：fetch → 落后则 rebase origin/main。
+
+    2026-12-14 起 Actions 偶发也提交一次 docs/index.html，本机没 fetch 就 push，
+    被 non-fast-forward 顶回（fetch first），下次又从头抓、再被拒。
+    这里只允许数据文件冲突并取 --theirs（变基中 theirs 是本机最新抓取结果）；
+    遇到代码/文档冲突立即 abort，交人工处理，不硬覆盖。
+    """
+    r = run([GIT, "fetch", "origin", "main"], quiet=True)
+    if r.returncode != 0:
+        return False, "fetch 失败：" + (r.stderr or "").strip()[:200]
+    r = run([GIT, "rev-list", "--count", "HEAD..origin/main"], quiet=True)
+    try:
+        behind = int((r.stdout or "0").strip() or 0)
+    except ValueError:
+        behind = 0
+    if behind == 0:
+        return True, "远端没有新提交"
+    r = run([GIT, "rebase", "origin/main"], quiet=True)
+    if r.returncode != 0:
+        c = run([GIT, "diff", "--name-only", "--diff-filter=U"], quiet=True)
+        conflicted = [l.strip() for l in (c.stdout or "").splitlines() if l.strip()]
+        if conflicted and all(f.replace("\\", "/") in DATA_FILES for f in conflicted):
+            run([GIT, "checkout", "--theirs", "--", *conflicted], quiet=True)
+            run([GIT, "add", "--", *conflicted], quiet=True)
+            env = {**CHILD_ENV, "GIT_EDITOR": "true"}
+            r2 = subprocess.run([GIT, "rebase", "--continue"], cwd=ROOT,
+                                capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", env=env)
+            if r2.returncode == 0:
+                return True, f"已 rebase 远端 {behind} 个提交，数据冲突取本机"
+            run([GIT, "rebase", "--abort"], quiet=True)
+            return False, "rebase --continue 失败，已 abort：" + (r2.stderr or "").strip()[:160]
+        run([GIT, "rebase", "--abort"], quiet=True)
+        return False, f"非数据文件冲突，已 abort：{', '.join(conflicted[:5]) or '未知文件'}"
+    return True, f"已 rebase 远端 {behind} 个提交"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="不提交、不推送")
@@ -160,6 +201,11 @@ def main() -> int:
     if args.no_push:
         log("已提交，按要求未推送")
         return 0
+
+    ok, msg = align_remote()
+    log("对齐远端：" + msg)
+    if not ok:
+        return 1
 
     r = run([GIT, "push", "origin", "main"], quiet=True)
     if r.returncode != 0:

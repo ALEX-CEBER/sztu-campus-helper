@@ -8,6 +8,27 @@
 
 ---
 
+## v0.5.4 · 2026-12-24 · 补上同步推送对齐 + 受控工具与冒烟/契约测试
+**审查 v0.5.3 发现的漏洞：提交说明写了 `sync_local.align_remote()`，但该文件一行没改**
+
+- 审查发现：`6ad2cfc` 的说明与 CHANGELOG 都写"推送前先 fetch + rebase"，实际 diff 只有
+  `CHANGELOG.md` 与 `server.py`（改版本号）；12-24 12:08 定时同步再次 `! [rejected] main -> main (fetch first)`，
+  本地领先 1 个提交，证明漏洞还在。
+- 修复：`scripts/sync_local.py` 新增 `align_remote()` 并在 push 前调用——fetch → 落后则
+  `rebase origin/main`；仅数据文件（`data/news.json`、`data/news.js`、`docs/index.html`）冲突时取
+  `--theirs` 继续，非数据文件冲突立即 `rebase --abort`（不硬覆盖）；`fetch`/`rebase` 失败返回非 0。
+- 验证：新增 `scripts/test_sync_align.py`，在临时 git 仓库里验证三种情况（远端领先不冲突 /
+  数据文件冲突取本机 / 文档冲突立即 abort），3/3 通过。
+- 同版本另补（第 5 次报告要求）：`config/tools.json`（工具允许/拒绝边界与返回契约）、
+  `scripts/agent_tools.py`（search_kb / get_news / read_doc，调用写 `logs/tool_calls.jsonl`）、
+  `scripts/smoke_test.py`（主路径 4 条 + 失败路径 5 条）、`scripts/test_contract.py`
+  （期望字段与错误码从 `docs/api.md` 与 `config/tools.json` 解析，19 条）、`CONTEXT.md`（目标/现状/约定/不做）。
+
+验收：`python scripts/test_sync_align.py` → 3/3；`python scripts/smoke_test.py` → 9/9；
+`python scripts/test_contract.py` → 19/19；`python scripts/gate.py` 全绿。
+
+---
+
 ## v0.5.3 · 2026-12-24 · 修复：定时同步推送被远端新提交顶回
 `sync_local.py` 推送前先 `fetch + rebase origin/main`，数据文件冲突以本机（最新抓取）为准
 
