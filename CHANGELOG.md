@@ -8,6 +8,24 @@
 
 ---
 
+## v0.5.3 · 2026-12-24 · 修复：定时同步推送被远端新提交顶回
+`sync_local.py` 推送前先 `fetch + rebase origin/main`，数据文件冲突以本机（最新抓取）为准
+
+- 现象：12-14 起 `logs/sync.log` 连续出现 `! [rejected] main -> main (fetch first)`，
+  本地领先远端 62 个提交、落后 1 个；远端 `data/news.json` 停在 12-14。
+- 原因：12-14 02:43 UTC Actions 偶然抓成功一次，提交了 `docs/index.html`；
+  本机定时同步没有先 fetch，push 一直 non-fast-forward 被拒，下次又从头再抓再被拒。
+- 改动：新增 `align_remote()`——推送前 fetch，落后则 `rebase origin/main`；
+  仅允许数据文件冲突（`data/news.json`、`data/news.js`、`docs/index.html`），
+  冲突时取 `--theirs`（变基中 theirs 才是本机最新抓取结果）；非数据文件冲突立即 abort，不硬覆盖。
+- 处置：本地 62 个提交全是自动同步产物（仅数据三件），已对齐远端后重抓一次推送；
+  `git reset --hard origin/main` 执行前已确认工作区无代码改动、且内容会被重新抓取覆盖。
+
+验收：`python scripts/sync_local.py --force` → `已提交并推送到 origin/main`；
+远端 `data/news.json` 的 `updated_at` 与本地一致（2026-12-24 09:13，27 条）。
+
+---
+
 ## v0.5.2 · 2026-12-13 · 修复：校园资讯抓取失效
 **源站对境外出口返回挑战页 → GitHub Actions 停摆 → 改本机定时同步 + 失败降级**
 
