@@ -112,3 +112,7 @@ python scripts/build_index.py         # 知识库 Markdown → qa.json / qa.js
 - 仓库：https://github.com/ALEX-CEBER/sztu-campus-helper
 - 线上预览（GitHub Pages）：https://alex-ceber.github.io/sztu-campus-helper/
 > 项目规则见 `AGENTS.md`，版本记录见 `CHANGELOG.md`。
+
+## 📄 开源协议
+
+本项目以 [MIT License](LICENSE) 开源，仓库当前为 Public 状态，欢迎查看与交流。
